@@ -1,66 +1,50 @@
-#! /usr/bin/env python
-# -*- coding: iso-8859-1 -*-
-
-# chimera - observatory automation system
-# Copyright (C) 2014 Alexandre Mello
-# Driver for the JMI Smart Focuser 232 using serial communication
-
-# This program is free software; you can redistribute it and/or
-# modify it under the terms of the GNU General Public License
-# as published by the Free Software Foundation; either version 2
-# of the License, or (at your option) any later version.
-
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-
-# You should have received a copy of the GNU General Public License
-# along with this program; if not, write to the Free Software
-# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
-# 02110-1301, USA.
+# SPDX-FileCopyrightText: 2014-present Alexandre Mello
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Driver for the JMI Smart Focuser 232 over a serial line."""
 
 import os
-import serial
-import time
 import threading
+import time
 
-from chimera.core.lock import lock
-
-from chimera.interfaces.focuser import (FocuserFeature,
-                                        InvalidFocusPositionException, FocuserAxis)
-
-from chimera.instruments.focuser import FocuserBase
-
+import serial
 from chimera.core.constants import SYSTEM_CONFIG_DIRECTORY
+from chimera.core.lock import lock
+from chimera.instruments.focuser import FocuserBase
+from chimera.interfaces.focuser import (
+    FocuserAxis,
+    FocuserFeature,
+    InvalidFocusPositionException,
+)
 
-__all__ = ['JMIsmart232']
+__all__ = ["JMIsmart232"]
 
 
-class JMIsmart232 (FocuserBase):
-
+class JMIsmart232(FocuserBase):
     def __init__(self):
         FocuserBase.__init__(self)
 
         self.tty = None
 
-        self._supports = {FocuserFeature.TEMPERATURE_COMPENSATION: False,
-                          FocuserFeature.POSITION_FEEDBACK: True,
-                          FocuserFeature.ENCODER: True,
-                          FocuserFeature.CONTROLLABLE_X: False,
-                          FocuserFeature.CONTROLLABLE_Y: False,
-                          FocuserFeature.CONTROLLABLE_Z: True,
-                          FocuserFeature.CONTROLLABLE_U: False,
-                          FocuserFeature.CONTROLLABLE_V: False,
-                          FocuserFeature.CONTROLLABLE_W: False}
+        self._supports = {
+            FocuserFeature.TEMPERATURE_COMPENSATION: False,
+            FocuserFeature.POSITION_FEEDBACK: True,
+            FocuserFeature.ENCODER: True,
+            FocuserFeature.CONTROLLABLE_X: False,
+            FocuserFeature.CONTROLLABLE_Y: False,
+            FocuserFeature.CONTROLLABLE_Z: True,
+            FocuserFeature.CONTROLLABLE_U: False,
+            FocuserFeature.CONTROLLABLE_V: False,
+            FocuserFeature.CONTROLLABLE_W: False,
+        }
 
         # debug log
-        self._debugLog = None
+        self._debug_log = None
         try:
-            self._debugLog = open(
-                os.path.join(SYSTEM_CONFIG_DIRECTORY, "jmismart-debug.log"), "w")
-        except IOError, e:
-            self.log.warning("Could not create meade debug file (%s)" % str(e))
+            self._debug_log = open(
+                os.path.join(SYSTEM_CONFIG_DIRECTORY, "jmismart-debug.log"), "w"
+            )
+        except OSError as e:
+            self.log.warning(f"Could not create JMI debug file ({e})")
 
     def __start__(self):
         self.open()
@@ -73,20 +57,20 @@ class JMIsmart232 (FocuserBase):
 
     @lock
     def open(self):
-
-        self.tty = serial.Serial(self["device"],
-                                 baudrate=9600,  # MUST be 9600 bits
-                                 bytesize=serial.EIGHTBITS,
-                                 parity=serial.PARITY_NONE,
-                                 stopbits=serial.STOPBITS_ONE,
-                                 timeout=None,
-                                 xonxoff=False,
-                                 rtscts=False)
+        self.tty = serial.Serial(
+            self["device"],
+            baudrate=9600,  # MUST be 9600 bits
+            bytesize=serial.EIGHTBITS,
+            parity=serial.PARITY_NONE,
+            stopbits=serial.STOPBITS_ONE,
+            timeout=None,
+            xonxoff=False,
+            rtscts=False,
+        )
 
         self.tty.timeout = self["open_timeout"]
-        self.tty.open()
-        self.tty.flushInput()
-        self.tty.flushOutput()
+        self.tty.reset_input_buffer()
+        self.tty.reset_output_buffer()
 
         self["focuser_model"] = "JMI Smart 232"
 
@@ -94,84 +78,78 @@ class JMIsmart232 (FocuserBase):
 
     @lock
     def close(self):
-
-        if self.tty.isOpen():
+        if self.tty.is_open:
             self.tty.close()
             return True
 
     @lock
-    def moveIn(self, n, axis=FocuserAxis.Z):
-        # Check if axis is on the permitted axis list
-        self._checkAxis(axis)
+    def move_in(self, n, axis=FocuserAxis.Z):
+        self._check_axis(axis)
 
-        target = self.getPosition() - n
+        target = self.get_position() - n
 
-        if self._inRange(target):
-            self._setPosition(target)
+        if self._in_range(target):
+            self._set_position(target)
         else:
-            raise InvalidFocusPositionException("%d is outside focuser "
-                                                "boundaries." % target)
+            raise InvalidFocusPositionException(
+                f"{target} is outside focuser boundaries."
+            )
 
     @lock
-    def moveOut(self, n, axis=FocuserAxis.Z):
-        # Check if axis is on the permitted axis list
-        self._checkAxis(axis)
+    def move_out(self, n, axis=FocuserAxis.Z):
+        self._check_axis(axis)
 
-        target = self.getPosition() + n
+        target = self.get_position() + n
 
-        if self._inRange(target):
-            self._setPosition(target)
+        if self._in_range(target):
+            self._set_position(target)
         else:
-            raise InvalidFocusPositionException("%d is outside focuser "
-                                                "boundaries." % target)
+            raise InvalidFocusPositionException(
+                f"{target} is outside focuser boundaries."
+            )
 
     @lock
-    def moveTo(self, position, axis=FocuserAxis.Z):
-        # Check if axis is on the permitted axis list
-        self._checkAxis(axis)
+    def move_to(self, position, axis=FocuserAxis.Z):
+        self._check_axis(axis)
 
-        if self._inRange(position):
-            self._setPosition(position)
+        if self._in_range(position):
+            self._set_position(position)
         else:
-            raise InvalidFocusPositionException("%d is outside focuser "
-                                                "boundaries." % int(position))
+            raise InvalidFocusPositionException(
+                f"{int(position)} is outside focuser boundaries."
+            )
 
     @lock
-    def getPosition(self, axis=FocuserAxis.Z):
-        # Check if axis is on the permitted axis list
-        self._checkAxis(axis)
-
-        cmd = "p"
+    def get_position(self, axis=FocuserAxis.Z):
+        self._check_axis(axis)
 
         self.tty.timeout = self["open_timeout"]
 
-        self._write(cmd)
+        self._write(b"p")
 
         ack = self._read(3)
 
         if not ack:
             # try again
-            return self.getPosition()
-            #raise IOError("Error getting focuser position (read timeout).")
+            return self.get_position()
 
-        # parse ack and returns
+        # parse ack and return
         try:
-            return int(ord(ack[1]) * 256 + ord(ack[2]))
-        except ValueError, e:
-            raise IOError(
-                "Error getting focuser position. Invalid position returned")
+            return int(ack[1] * 256 + ack[2])
+        except (ValueError, IndexError) as e:
+            raise OSError(
+                "Error getting focuser position. Invalid position returned"
+            ) from e
 
-    def getRange(self, axis=FocuserAxis.Z):
-        # Check if axis is on the permitted axis list
-        self._checkAxis(axis)
+    def get_range(self, axis=FocuserAxis.Z):
+        self._check_axis(axis)
 
         return 0, 6600
 
-    def _setPosition(self, n):
-        self.log.info("Changing focuser to %s" % n)
+    def _set_position(self, n):
+        self.log.info(f"Changing focuser to {n}")
 
-        cmd = "g" + ('%02x' % (int(n) / 256)).decode('hex') + \
-            ('%02x' % (int(n) % 256)).decode('hex')
+        cmd = b"g" + bytes([int(n) // 256, int(n) % 256])
 
         self.tty.timeout = self["open_timeout"]
 
@@ -180,41 +158,41 @@ class JMIsmart232 (FocuserBase):
         ack = self._read(1)
 
         if not ack:
-            raise IOError("Error moving the focuser (read timeout).")
+            raise OSError("Error moving the focuser (read timeout).")
 
         self.tty.timeout = 30  # Takes at least 30 seconds for a total sweep
         ack = self._read(1)  # Move confirmation
         if not ack:
-            raise IOError("Error moving the focuser (read timeout).")
+            raise OSError("Error moving the focuser (read timeout).")
 
-        if ack != 'c':
+        if ack != b"c":
             raise ValueError("Error moving the focuser (not working).")
 
-    def _inRange(self, n):
-        min_pos, max_pos = self.getRange()
-        return (min_pos <= n <= max_pos)
+    def _in_range(self, n):
+        min_pos, max_pos = self.get_range()
+        return min_pos <= n <= max_pos
 
     def _debug(self, msg):
-        if self._debugLog:
-            print >> self._debugLog, time.time(
-            ), threading.currentThread().getName(), msg
-            self._debugLog.flush()
+        if self._debug_log:
+            self._debug_log.write(
+                f"{time.time()} {threading.current_thread().name} {msg}\n"
+            )
+            self._debug_log.flush()
 
     def _read(self, n=1):
+        if not self.tty.is_open:
+            raise OSError("Device not open")
 
-        if not self.tty.isOpen():
-            raise IOError("Device not open")
-
-        self.tty.flushInput()
+        self.tty.reset_input_buffer()
 
         return self.tty.read(n)
 
     def _write(self, data):
-        if not self.tty.isOpen():
-            raise IOError("Device not open")
+        if not self.tty.is_open:
+            raise OSError("Device not open")
 
-        self.tty.flushOutput()
+        self.tty.reset_output_buffer()
 
-        self._debug("[write] %s" % (repr(data)))
+        self._debug(f"[write] {data!r}")
 
         return self.tty.write(data)
