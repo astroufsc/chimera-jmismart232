@@ -18,6 +18,9 @@ from chimera.interfaces.focuser import (
 
 __all__ = ["JMIsmart232"]
 
+# a lost reply is retried, but a silent focuser must not hold the lock forever
+POSITION_ATTEMPTS = 3
+
 
 class JMIsmart232(FocuserBase):
     def __init__(self):
@@ -78,7 +81,7 @@ class JMIsmart232(FocuserBase):
 
     @lock
     def close(self):
-        if self.tty.is_open:
+        if self.tty is not None and self.tty.is_open:
             self.tty.close()
             return True
 
@@ -125,21 +128,16 @@ class JMIsmart232(FocuserBase):
 
         self.tty.timeout = self["open_timeout"]
 
-        self._write(b"p")
+        for _ in range(POSITION_ATTEMPTS):
+            self._write(b"p")
+            ack = self._read(3)
+            if len(ack) == 3:
+                return ack[1] * 256 + ack[2]
 
-        ack = self._read(3)
-
-        if not ack:
-            # try again
-            return self.get_position()
-
-        # parse ack and return
-        try:
-            return int(ack[1] * 256 + ack[2])
-        except (ValueError, IndexError) as e:
-            raise OSError(
-                "Error getting focuser position. Invalid position returned"
-            ) from e
+        raise OSError(
+            f"Error getting focuser position (no reply to {POSITION_ATTEMPTS} "
+            f"requests of {self['open_timeout']} s each)."
+        )
 
     def get_range(self, axis=FocuserAxis.Z):
         self._check_axis(axis)
@@ -158,12 +156,16 @@ class JMIsmart232(FocuserBase):
         ack = self._read(1)
 
         if not ack:
-            raise OSError("Error moving the focuser (read timeout).")
+            raise OSError("Error moving the focuser (no reply to the move command).")
 
-        self.tty.timeout = 30  # Takes at least 30 seconds for a total sweep
+        # a full sweep takes at least 30 s; move_timeout must allow for it
+        self.tty.timeout = self["move_timeout"]
         ack = self._read(1)  # Move confirmation
         if not ack:
-            raise OSError("Error moving the focuser (read timeout).")
+            raise OSError(
+                "Error moving the focuser "
+                f"(not finished after {self['move_timeout']} s)."
+            )
 
         if ack != b"c":
             raise ValueError("Error moving the focuser (not working).")
@@ -183,14 +185,14 @@ class JMIsmart232(FocuserBase):
         if not self.tty.is_open:
             raise OSError("Device not open")
 
-        self.tty.reset_input_buffer()
-
         return self.tty.read(n)
 
     def _write(self, data):
         if not self.tty.is_open:
             raise OSError("Device not open")
 
+        # flush here, not between a move's ack and its completion byte
+        self.tty.reset_input_buffer()
         self.tty.reset_output_buffer()
 
         self._debug(f"[write] {data!r}")
